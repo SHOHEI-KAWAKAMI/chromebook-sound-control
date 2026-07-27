@@ -1,0 +1,1243 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+<meta charset="UTF-8">
+
+<title>
+Chromebook Sound Control
+by SHOHEI Product
+</title>
+
+<style>
+
+body{
+  font-family:sans-serif;
+  padding:10px;
+}
+
+.tab{
+  display:inline-block;
+  padding:8px 12px;
+  margin-right:5px;
+  background:#ddd;
+  cursor:pointer;
+}
+
+.tab.active{
+  background:#4caf50;
+  color:white;
+}
+
+.panel{
+  display:none;
+}
+
+.panel.active{
+  display:block;
+}
+
+.track{
+  border:1px solid #ccc;
+  margin:5px 0;
+}
+
+button{
+  width:100%;
+  padding:10px;
+  margin-top:5px;
+  cursor:pointer;
+}
+
+.playing{
+  background:#d0f0ff;
+}
+
+#now{
+  font-size:18px;
+  margin:10px 0;
+  font-weight:bold;
+}
+
+.playlistBox{
+  border:2px solid #999;
+  padding:10px;
+  margin:10px 0;
+}
+
+</style>
+</head>
+
+<body>
+
+<h2>
+Chromebook Sound Control
+by SHOHEI Product
+</h2>
+
+<!-- ================= メニュー ================= -->
+
+<div>
+
+<button onclick="addTab()">
+＋タブ追加
+</button>
+
+<button onclick="renameTab()">
+✏ タブ名変更
+</button>
+
+<button onclick="deleteTab()">
+🗑 タブ削除
+</button>
+
+<button onclick="exportProject()">
+📤 エクスポート
+</button>
+
+<button onclick="importProject()">
+📥 インポート
+</button>
+
+<input
+  type="file"
+  id="importFile"
+  accept=".json"
+  style="display:none"
+>
+
+</div>
+
+<hr>
+
+<!-- ================= タブ ================= -->
+
+<div id="tabs"></div>
+
+<div id="panels"></div>
+
+<hr>
+
+<!-- ================= 再生表示 ================= -->
+
+<div id="now">
+未再生
+</div>
+
+<!-- ================= 音量 ================= -->
+
+<div>
+
+音量：
+
+<input
+  type="range"
+  id="volSlider"
+  min="0"
+  max="100"
+>
+
+<input
+  type="number"
+  id="volInput"
+  min="0"
+  max="100"
+  style="width:60px"
+>
+
+</div>
+
+<button onclick="fadeStop()">
+■ フェード停止
+</button>
+
+<button onclick="nextTrack()">
+⏭ 次へ
+</button>
+
+<audio id="player"></audio>
+
+<script>
+
+// =====================================
+// IndexedDB
+// =====================================
+
+let db;
+
+const request =
+  indexedDB.open(
+    "SoundControlDB",
+    1
+  );
+
+request.onupgradeneeded = e=>{
+
+  db = e.target.result;
+
+  db.createObjectStore(
+    "audioFiles",
+    {
+      keyPath:"id"
+    }
+  );
+
+};
+
+request.onsuccess = e=>{
+
+  db = e.target.result;
+
+  console.log("DB接続完了");
+
+  loadState();
+
+};
+
+
+// =====================================
+// データ
+// =====================================
+
+let tabs = [];
+
+let data = {};
+
+let volumes = {};
+
+let currentTab = null;
+
+let currentPlaylist = null;
+
+let currentIndex = -1;
+
+const audio =
+  document.getElementById(
+    "player"
+  );
+
+
+// =====================================
+// localStorage 保存
+// =====================================
+
+function saveState(){
+
+  const state = {
+
+    tabs,
+
+    volumes,
+
+    data
+
+  };
+
+  localStorage.setItem(
+
+    "audioAppState",
+
+    JSON.stringify(state)
+
+  );
+
+}
+
+
+// =====================================
+// localStorage 読込
+// =====================================
+
+function loadState(){
+
+  const saved =
+
+    localStorage.getItem(
+      "audioAppState"
+    );
+
+  if(!saved){
+
+    addTab("メイン");
+
+    return;
+
+  }
+
+  const state =
+    JSON.parse(saved);
+
+  tabs =
+    state.tabs || [];
+
+  volumes =
+    state.volumes || {};
+
+  data =
+    state.data || {};
+
+  renderTabs();
+
+  renderPanels();
+
+  if(tabs.length){
+
+    switchTab(tabs[0]);
+
+  }
+
+}
+
+
+// =====================================
+// IndexedDB 保存
+// =====================================
+
+function saveFileToDB(
+  id,
+  file
+){
+
+  const tx =
+    db.transaction(
+
+      ["audioFiles"],
+
+      "readwrite"
+
+    );
+
+  const store =
+    tx.objectStore(
+      "audioFiles"
+    );
+
+  store.put({
+
+    id:id,
+
+    file:file
+
+  });
+
+}
+
+
+// =====================================
+// IndexedDB 読込
+// =====================================
+
+function loadFileFromDB(
+  id,
+  callback
+){
+
+  const tx =
+    db.transaction(
+
+      ["audioFiles"],
+
+      "readonly"
+
+    );
+
+  const store =
+    tx.objectStore(
+      "audioFiles"
+    );
+
+  const req =
+    store.get(id);
+
+  req.onsuccess = ()=>{
+
+    if(req.result){
+
+      callback(
+        req.result.file
+      );
+
+    }
+
+  };
+
+}
+
+
+// =====================================
+// タブ追加
+// =====================================
+
+function addTab(name){
+
+  if(!name){
+
+    name =
+      prompt("タブ名");
+
+  }
+
+  if(!name) return;
+
+  tabs.push(name);
+
+  data[name] = {};
+
+  volumes[name] = 100;
+
+  renderTabs();
+
+  renderPanels();
+
+  switchTab(name);
+
+  saveState();
+
+}
+
+
+// =====================================
+// タブ削除
+// =====================================
+
+function deleteTab(){
+
+  if(!currentTab) return;
+
+  if(
+    !confirm(
+      "削除しますか？"
+    )
+  ) return;
+
+  tabs =
+    tabs.filter(
+
+      t=>t!==currentTab
+
+    );
+
+  delete data[currentTab];
+
+  delete volumes[currentTab];
+
+  renderTabs();
+
+  renderPanels();
+
+  if(tabs.length){
+
+    switchTab(tabs[0]);
+
+  }
+
+  saveState();
+
+}
+
+
+// =====================================
+// タブ名変更
+// =====================================
+
+function renameTab(){
+
+  if(!currentTab) return;
+
+  const newName =
+
+    prompt(
+      "新しい名前",
+      currentTab
+    );
+
+  if(!newName) return;
+
+  data[newName] =
+    data[currentTab];
+
+  volumes[newName] =
+    volumes[currentTab];
+
+  delete data[currentTab];
+
+  delete volumes[currentTab];
+
+  tabs =
+    tabs.map(t=>
+
+      t===currentTab
+      ? newName
+      : t
+
+    );
+
+  currentTab = newName;
+
+  renderTabs();
+
+  renderPanels();
+
+  switchTab(newName);
+
+  saveState();
+
+}
+
+
+// =====================================
+// タブ描画
+// =====================================
+
+function renderTabs(){
+
+  const div =
+    document.getElementById(
+      "tabs"
+    );
+
+  div.innerHTML = "";
+
+  tabs.forEach(name=>{
+
+    const tab =
+      document.createElement(
+        "div"
+      );
+
+    tab.className = "tab";
+
+    tab.innerText = name;
+
+    tab.onclick =
+      ()=>switchTab(name);
+
+    div.appendChild(tab);
+
+  });
+
+}
+
+
+// =====================================
+// パネル描画
+// =====================================
+
+function renderPanels(){
+
+  const div =
+    document.getElementById(
+      "panels"
+    );
+
+  div.innerHTML = "";
+
+  tabs.forEach(name=>{
+
+    const panel =
+      document.createElement(
+        "div"
+      );
+
+    panel.className = "panel";
+
+    panel.id =
+      "panel-" + name;
+
+    const btn =
+      document.createElement(
+        "button"
+      );
+
+    btn.innerText =
+      "＋プレイリスト追加";
+
+    btn.onclick =
+      ()=>addPlaylist(name);
+
+    panel.appendChild(btn);
+
+    const area =
+      document.createElement(
+        "div"
+      );
+
+    area.id =
+      "playlists-" + name;
+
+    panel.appendChild(area);
+
+    div.appendChild(panel);
+
+  });
+
+}
+
+
+// =====================================
+// タブ切替
+// =====================================
+
+function switchTab(name){
+
+  currentTab = name;
+
+  document
+    .querySelectorAll(".tab")
+    .forEach(t=>{
+
+      t.classList.toggle(
+
+        "active",
+
+        t.innerText===name
+
+      );
+
+    });
+
+  document
+    .querySelectorAll(".panel")
+    .forEach(p=>
+
+      p.classList.remove(
+        "active"
+      )
+
+    );
+
+  document
+    .getElementById(
+      "panel-" + name
+    )
+    .classList.add(
+      "active"
+    );
+
+  renderPlaylists(name);
+
+  const vol =
+    volumes[name] || 100;
+
+  volSlider.value = vol;
+
+  volInput.value = vol;
+
+  audio.volume = vol / 100;
+
+}
+
+
+// =====================================
+// プレイリスト追加
+// =====================================
+
+function addPlaylist(tab){
+
+  const pname =
+
+    prompt(
+      "プレイリスト名"
+    );
+
+  if(!pname) return;
+
+  if(!data[tab]){
+
+    data[tab] = {};
+
+  }
+
+  data[tab][pname] = [];
+
+  renderPlaylists(tab);
+
+  saveState();
+
+}
+
+
+// =====================================
+// プレイリスト描画
+// =====================================
+
+function renderPlaylists(tab){
+
+  const area =
+
+    document.getElementById(
+
+      "playlists-" + tab
+
+    );
+
+  area.innerHTML = "";
+
+  Object.keys(data[tab])
+    .forEach(pname=>{
+
+      const div =
+
+        document.createElement(
+          "div"
+        );
+
+      div.className =
+        "playlistBox";
+
+      const h4 =
+        document.createElement(
+          "h4"
+        );
+
+      h4.innerText = pname;
+
+      div.appendChild(h4);
+
+      const input =
+        document.createElement(
+          "input"
+        );
+
+      input.type = "file";
+
+      input.multiple = true;
+
+      input.accept = "audio/*";
+
+      input.onchange = (event)=>{
+
+        loadFiles(
+          event,
+          tab,
+          pname
+        );
+
+      };
+
+      div.appendChild(input);
+
+      const list =
+        document.createElement(
+          "div"
+        );
+
+      list.id =
+        `list-${tab}-${pname}`;
+
+      div.appendChild(list);
+
+      area.appendChild(div);
+
+      renderList(
+        tab,
+        pname
+      );
+
+    });
+
+}
+
+
+// =====================================
+// 曲読込
+// =====================================
+
+function loadFiles(
+  e,
+  tab,
+  pname
+){
+
+  data[tab][pname] = [];
+
+  Array.from(
+    e.target.files
+  )
+  .forEach((file,i)=>{
+
+    const id =
+
+      tab + "_" +
+      pname + "_" +
+      Date.now() + "_" +
+      i;
+
+    saveFileToDB(
+      id,
+      file
+    );
+
+    data[tab][pname]
+      .push({
+
+        id:id,
+
+        name:file.name,
+
+        type:file.type
+
+      });
+
+  });
+
+  renderList(
+    tab,
+    pname
+  );
+
+  saveState();
+
+}
+
+
+// =====================================
+// 曲一覧描画
+// =====================================
+
+function renderList(
+  tab,
+  pname
+){
+
+  const list =
+
+    document.getElementById(
+
+      `list-${tab}-${pname}`
+
+    );
+
+  list.innerHTML = "";
+
+  data[tab][pname]
+    .forEach((track,i)=>{
+
+      const div =
+        document.createElement(
+          "div"
+        );
+
+      div.className = "track";
+
+      div.id =
+        `${tab}-${pname}-${i}`;
+
+      const btn =
+        document.createElement(
+          "button"
+        );
+
+      btn.innerText =
+        "▶ " + track.name;
+
+      btn.onclick = ()=>{
+
+        playTrack(
+          tab,
+          pname,
+          i
+        );
+
+      };
+
+      div.appendChild(btn);
+
+      list.appendChild(div);
+
+    });
+
+}
+
+
+// =====================================
+// 再生
+// =====================================
+
+function playTrack(
+  tab,
+  pname,
+  i
+){
+
+  currentTab = tab;
+
+  currentPlaylist = pname;
+
+  currentIndex = i;
+
+  const track =
+    data[tab][pname][i];
+
+  loadFileFromDB(
+
+    track.id,
+
+    file=>{
+
+      const url =
+
+        URL.createObjectURL(
+          file
+        );
+
+      audio.src = url;
+
+      audio.volume =
+        volumes[tab] / 100;
+
+      audio.play();
+
+      document
+        .getElementById(
+          "now"
+        )
+        .innerText =
+
+        `再生中：
+${tab}
+/
+${pname}
+/
+${track.name}`;
+
+      highlight(
+        tab,
+        pname,
+        i
+      );
+
+    }
+
+  );
+
+}
+
+
+// =====================================
+// 次へ
+// =====================================
+
+function nextTrack(){
+
+  if(
+    !currentTab ||
+    !currentPlaylist
+  ) return;
+
+  const list =
+
+    data[currentTab]
+        [currentPlaylist];
+
+  currentIndex =
+
+    (currentIndex + 1)
+    % list.length;
+
+  playTrack(
+
+    currentTab,
+
+    currentPlaylist,
+
+    currentIndex
+
+  );
+
+}
+
+
+// =====================================
+// フェード停止
+// =====================================
+
+function fadeStop(){
+
+  let duration = 2;
+
+  let step =
+
+    audio.volume
+    /
+    (duration * 10);
+
+  const fade =
+
+    setInterval(()=>{
+
+      if(
+        audio.volume > step
+      ){
+
+        audio.volume -= step;
+
+      }else{
+
+        audio.volume = 0;
+
+        audio.pause();
+
+        clearInterval(fade);
+
+        document
+          .getElementById(
+            "now"
+          )
+          .innerText =
+          "停止";
+
+      }
+
+    },100);
+
+}
+
+
+// =====================================
+// ハイライト
+// =====================================
+
+function highlight(
+  tab,
+  pname,
+  i
+){
+
+  document
+    .querySelectorAll(".track")
+    .forEach(el=>
+
+      el.classList.remove(
+        "playing"
+      )
+
+    );
+
+  const t =
+
+    document.getElementById(
+
+      `${tab}-${pname}-${i}`
+
+    );
+
+  if(t){
+
+    t.classList.add(
+      "playing"
+    );
+
+  }
+
+}
+
+
+// =====================================
+// 音量
+// =====================================
+
+const volSlider =
+
+  document.getElementById(
+    "volSlider"
+  );
+
+const volInput =
+
+  document.getElementById(
+    "volInput"
+  );
+
+
+volSlider.oninput = ()=>{
+
+  volInput.value =
+    volSlider.value;
+
+  volumes[currentTab] =
+
+    Number(
+      volSlider.value
+    );
+
+  audio.volume =
+
+    volSlider.value / 100;
+
+  saveState();
+
+};
+
+
+volInput.oninput = ()=>{
+
+  let v =
+
+    Math.max(
+
+      0,
+
+      Math.min(
+        100,
+        volInput.value
+      )
+
+    );
+
+  volSlider.value = v;
+
+  volumes[currentTab] =
+    Number(v);
+
+  audio.volume = v / 100;
+
+  saveState();
+
+};
+
+
+// =====================================
+// 自動次曲
+// =====================================
+
+audio.onended = ()=>{
+
+  nextTrack();
+
+};
+
+
+// =====================================
+// エクスポート
+// =====================================
+
+function exportProject(){
+
+  const projectName =
+
+    prompt(
+      "プロジェクト名"
+    );
+
+  if(!projectName) return;
+
+  const blob =
+    new Blob(
+
+      [
+        JSON.stringify(
+          {
+            tabs,
+            data,
+            volumes
+          },
+          null,
+          2
+        )
+      ],
+
+      {
+        type:
+        "application/json"
+      }
+
+    );
+
+  const a =
+    document.createElement(
+      "a"
+    );
+
+  a.href =
+    URL.createObjectURL(
+      blob
+    );
+
+  a.download =
+    projectName + ".json";
+
+  a.click();
+
+}
+
+
+// =====================================
+// インポート
+// =====================================
+
+function importProject(){
+
+  document
+    .getElementById(
+      "importFile"
+    )
+    .click();
+
+}
+
+
+document
+  .getElementById(
+    "importFile"
+  )
+  .addEventListener(
+    "change",
+    loadProject
+  );
+
+
+// =====================================
+// 読込
+// =====================================
+
+function loadProject(event){
+
+  const file =
+    event.target.files[0];
+
+  if(!file) return;
+
+  const reader =
+    new FileReader();
+
+  reader.onload = e=>{
+
+    const obj =
+      JSON.parse(
+        e.target.result
+      );
+
+    tabs =
+      obj.tabs || [];
+
+    data =
+      obj.data || {};
+
+    volumes =
+      obj.volumes || {};
+
+    renderTabs();
+
+    renderPanels();
+
+    if(tabs.length){
+
+      switchTab(
+        tabs[0]
+      );
+
+    }
+
+    saveState();
+
+  };
+
+  reader.readAsText(file);
+
+}
+
+</script>
+
+</body>
+</html>
